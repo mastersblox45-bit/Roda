@@ -33,3 +33,8 @@ Liberados para todos: avatar em GIF, banner, cor do perfil, emojis próprios em 
 Notificações com o app fechado, bots, cargos personalizados e permissões por canal, tópicos/fóruns, figurinhas,
 recuperação de senha, criptografia de ponta a ponta das mensagens e versão nas lojas (APK/iOS).
 As chamadas conectam cada pessoa direto com as outras: funcionam melhor com até cerca de 6 pessoas.
+
+## Atualização visual e correções
+- Interface renovada com tema escuro, roxo e verde, estados de foco e ajustes para celular.
+- Encerramento das conexões SSE agora é acompanhado pelo fechamento da resposta HTTP, evitando remover uma conexão apenas porque a requisição GET terminou.
+- Validação mais estrita dos caminhos de arquivos usados em avatares, banners e anexos.

@@ -20,7 +20,7 @@ function fail(msg, code = 400) { const e = new Error(msg); e.code = code; throw 
 const str = (v, max, min = 1) => { v = typeof v === 'string' ? v.trim() : ''; if (v.length < min || v.length > max) fail(`Texto deve ter de ${min} a ${max} caracteres`); return v; };
 const hash = (p, salt) => crypto.scryptSync(p, salt, 32).toString('hex');
 const tok = t => crypto.createHash('sha256').update(String(t)).digest('hex');
-const fileUrl = v => { if (!v) return ''; if (typeof v !== 'string' || !has(db.files, v.replace('/files/', ''))) fail('Arquivo inválido'); return v; };
+const fileUrl = v => { if (!v) return ''; if (typeof v !== 'string' || !/^\/files\/[a-z0-9]+$/.test(v) || !has(db.files, v.slice(7))) fail('Arquivo inválido'); return v; };
 
 /* ---------- conexões em tempo real (SSE) ---------- */
 const conns = new Map(); // connId -> {uid,res,voice,muted,video,screen}
@@ -322,7 +322,7 @@ const app = http.createServer(async (req, res) => {
       const ice = [{ urls: 'stun:stun.l.google.com:19302' }];
       if (process.env.TURN_URL) ice.push({ urls: process.env.TURN_URL.split(','), username: process.env.TURN_USER, credential: process.env.TURN_PASS });
       send(c, 'hello', { conn: cid, ice }); send(c, 'state', snapshot(uid)); presence(uid);
-      req.on('close', () => { leaveVoice(c); conns.delete(cid); presence(uid); });
+      res.on('close', () => { leaveVoice(c); conns.delete(cid); presence(uid); });
       return;
     }
     if (req.method === 'POST' && (p === '/api/register' || p === '/api/login')) {
