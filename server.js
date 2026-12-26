@@ -39,7 +39,7 @@ const related = uid => {
 const pub = uid => {
   const u = db.users[uid];
   const vis = online(uid) && u.presence !== 'invisible';
-  return { id: uid, name: u.name, display: u.display, avatar: u.avatar, banner: u.banner, color: u.color, bio: u.bio, status: u.status, presence: vis ? u.presence : 'offline' };
+  return { id: uid, name: u.name, display: u.display, avatar: u.avatar, banner: u.banner, avatarPos: u.avatarPos, bannerPos: u.bannerPos, color: u.color, bio: u.bio, status: u.status, presence: vis ? u.presence : 'offline' };
 };
 const voiceState = ch => [...conns].filter(([, c]) => c.voice === ch).map(([cid, c]) => ({ conn: cid, user: c.uid, muted: c.muted, video: c.video, screen: c.screen }));
 
@@ -97,6 +97,11 @@ const actions = {
     if (b.status !== undefined) u.status = str(b.status, 128, 0);
     if (b.avatar !== undefined) u.avatar = fileUrl(b.avatar);
     if (b.banner !== undefined) u.banner = fileUrl(b.banner);
+    for (const k of ['avatar', 'banner']) { // enquadramento: [x, y, zoom]; a imagem original fica intacta (GIF continua animado)
+      const p = b[k + 'Pos'], num = (v, min, max) => Math.min(max, Math.max(min, Number.isFinite(v) ? v : min));
+      if (Array.isArray(p)) u[k + 'Pos'] = [num(p[0], 0, 100), num(p[1], 0, 100), num(p[2], 1, 4)];
+      else if (b[k] !== undefined) delete u[k + 'Pos'];
+    }
     if (/^#[0-9a-f]{6}$/i.test(b.color)) u.color = b.color;
     if (['online', 'idle', 'dnd', 'invisible'].includes(b.presence)) u.presence = b.presence;
     presence(uid); sync([uid]);
@@ -323,7 +328,9 @@ const app = http.createServer(async (req, res) => {
     if (req.method === 'POST' && (p === '/api/register' || p === '/api/login')) {
       limit('auth' + ip, 30, 600000);
       const b = JSON.parse(await body(req, 4096));
-      const name = str(b.name, 20, 3).toLowerCase(), pass = str(b.password, 100, 6);
+      const field = (v, min, max, msg) => { v = typeof v === 'string' ? v.trim() : ''; if (v.length < min || v.length > max) fail(msg); return v; };
+      const name = field(b.name, 3, 20, 'O usuário precisa ter de 3 a 20 caracteres').toLowerCase();
+      const pass = field(b.password, 6, 100, 'A senha precisa ter de 6 a 100 caracteres');
       let uid = Object.keys(db.users).find(k => db.users[k].name === name);
       if (p === '/api/register') {
         if (!/^[a-z0-9_.]+$/.test(name)) fail('Usuário: letras, números, ponto e _');

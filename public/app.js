@@ -91,8 +91,12 @@ const title = c => c.type === 'dm' ? (c.name || user(other(c)).display) : c.name
 const unread = c => c.last > (S.me.read[c.id] || 0);
 const mentions = m => new RegExp(`(^|\\s)@(${S.me.name.replace(/\./g, '\\.')}|todos)(?![a-z0-9_])`, 'i').test(m.text);
 function markRead(id) { S.me.read[id] = Date.now(); api('read', { channel: id }).catch(() => {}); }
+// pos = [x %, y %, zoom]; o recorte é só visual, então GIF continua animado
+const framing = ([x, y, z] = [50, 50, 1]) => `object-position:${x}% ${y}%;transform-origin:${x}% ${y}%;transform:scale(${z})`;
+const picture = (url, pos) => h('img', { src: url, alt: '', draggable: false, style: framing(pos) });
+const bannerEl = u => h('div.banner', { style: `background:${u.color}` }, u.banner ? picture(u.banner, u.bannerPos) : null);
 function avatar(u, dot, size = 40) {
-  return h('div.av', { style: `background:${u.color};width:${size}px;height:${size}px` }, u.avatar ? h('img', { src: u.avatar, alt: '' }) : (u.display[0] || '?').toUpperCase(), dot && h('span.dot', { class: u.presence }));
+  return h('div.av', { style: `background:${u.color};width:${size}px;height:${size}px` }, u.avatar ? h('span.clip', null, picture(u.avatar, u.avatarPos)) : (u.display[0] || '?').toUpperCase(), dot && h('span.dot', { class: u.presence }));
 }
 
 /* ---------- folhas (menus) ---------- */
@@ -112,13 +116,36 @@ function render() {
   if (view.channel) { if ($('#app').dataset.ch !== view.channel) renderChat(); else updateHeader(); }
   else renderHome();
 }
+let authMode = 'login';
 function renderAuth() {
-  const name = h('input', { placeholder: 'Usuário', autocapitalize: 'none', autocomplete: 'username' });
-  const pass = h('input', { placeholder: 'Senha (mínimo 6)', type: 'password', autocomplete: 'current-password' });
-  const go = async path => { const r = await api(path, { name: name.value, password: pass.value }); token = r.token; store.set('token', token); self.Notification?.requestPermission?.(); connect(); render(); };
+  const signup = authMode === 'register';
+  const name = h('input', { placeholder: 'Usuário', autocapitalize: 'none', autocomplete: 'username', maxLength: 20 });
+  const pass = h('input', { placeholder: 'Senha', type: 'password', autocomplete: signup ? 'new-password' : 'current-password', maxLength: 100 });
+  const again = signup && h('input', { placeholder: 'Repita a senha', type: 'password', autocomplete: 'new-password', maxLength: 100 });
+  const error = h('p.error', { role: 'alert' });
+  const button = h('button.btn', { type: 'submit' }, signup ? 'Criar minha conta' : 'Entrar');
+  const tab = (mode, label) => h('button', { type: 'button', class: authMode === mode ? 'on' : '', onclick: () => { authMode = mode; renderAuth(); } }, label);
+  const go = async e => {
+    e.preventDefault();
+    const user = name.value.trim().toLowerCase();
+    const problem = !user ? 'Digite o usuário' : !pass.value ? 'Digite a senha' : !signup ? ''
+      : user.length < 3 ? 'O usuário precisa ter pelo menos 3 caracteres'
+      : !/^[a-z0-9_.]+$/.test(user) ? 'O usuário não pode ter espaço nem acento'
+      : pass.value.trim().length < 6 ? 'A senha precisa ter pelo menos 6 caracteres'
+      : pass.value !== again.value ? 'As senhas não são iguais' : '';
+    error.textContent = problem; if (problem) return;
+    button.disabled = true; button.textContent = 'Aguarde…';
+    try {
+      const r = await api(authMode, { name: user, password: pass.value });
+      token = r.token; store.set('token', token); authMode = 'login'; view.tab = 'home';
+      self.Notification?.requestPermission?.(); connect(); render();
+    } catch (err) { error.textContent = err.message; button.disabled = false; button.textContent = signup ? 'Criar minha conta' : 'Entrar'; }
+  };
   $('#app').dataset.ch = '';
-  $('#app').replaceChildren(h('div.auth.col', null, h('img', { src: '/icon.svg', alt: '' }), h('h1', null, 'Roda'), h('p.mu', null, 'Conversa, voz e vídeo. Tudo liberado, sem assinatura.'), name, pass,
-    h('button.btn', { onclick: () => go('login') }, 'Entrar'), h('button.btn.alt', { onclick: () => go('register') }, 'Criar conta')));
+  $('#app').replaceChildren(h('form.auth.col', { onsubmit: go, noValidate: true }, h('img', { src: '/icon.svg', alt: '' }), h('h1', null, 'Roda'),
+    h('div.tabs', null, tab('login', 'Entrar'), tab('register', 'Criar conta')),
+    name, signup && h('p.mu', null, '3 a 20 caracteres: letras sem acento, números, ponto ou _'),
+    pass, signup && h('p.mu', null, 'Pelo menos 6 caracteres'), again, error, button));
 }
 function logout() { api('logout').catch(() => {}); token = null; S = null; view = { server: null, channel: null }; store.set('token', null); es?.close(); endCall(true); closeSheet(); render(); }
 function openById(id, tries = 50) {
@@ -132,8 +159,54 @@ function openChannel(c) {
 window.onpopstate = () => { closeSheet(); view.channel = null; if (S) render(); };
 async function loadMessages() { const id = view.channel; const r = await api('history', { channel: id }); if (view.channel !== id) return; msgs = r.messages; more = r.more; paint(true); }
 
+const nav = () => h('nav.tabs.bottom', null, [['home', '💬 Início'], ['me', '👤 Perfil']].map(([t, label]) =>
+  h('button', { class: (view.tab || 'home') === t ? 'on' : '', onclick: () => { view.tab = t; render(); } }, label)));
+const IMAGES = 'image/png,image/jpeg,image/gif,image/webp';
+async function changeImage(key) {
+  const [f] = await pick(IMAGES); if (!f) return;
+  if (!IMAGES.split(',').includes(f.type)) return toast('Use uma imagem PNG, JPG, GIF ou WebP');
+  toast('Enviando imagem…');
+  adjust(key, await upload(f));
+}
+function adjust(key, url, pos) {
+  let [x, y, z] = pos || [50, 50, 1], last = null;
+  const img = picture(url, [x, y, z]);
+  const apply = () => img.style.cssText = framing([x, y, z]);
+  const clamp = v => Math.min(100, Math.max(0, v));
+  const frame = h('div.crop', { class: key,
+    onpointerdown: e => { e.preventDefault(); frame.setPointerCapture(e.pointerId); last = e; },
+    onpointermove: e => {
+      if (!last || e.pointerId !== last.pointerId || !img.naturalWidth) return;
+      const W = frame.clientWidth, H = frame.clientHeight, k = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+      const spareX = img.naturalWidth * k * z - W, spareY = img.naturalHeight * k * z - H;
+      if (spareX > 1) x = clamp(x - (e.clientX - last.clientX) * 100 / spareX);
+      if (spareY > 1) y = clamp(y - (e.clientY - last.clientY) * 100 / spareY);
+      last = e; apply();
+    },
+    onpointerup: () => last = null, onpointercancel: () => last = null }, img);
+  const zoom = h('input', { type: 'range', min: 1, max: 4, step: 0.05, value: z, 'aria-label': 'Zoom', oninput: () => { z = +zoom.value; apply(); } });
+  sheet(h('h2', null, key === 'avatar' ? 'Ajustar foto' : 'Ajustar banner'), h('p.mu', null, 'Arraste a imagem e use o zoom.'), frame, zoom,
+    h('button.btn', { onclick: async () => { await api('profile', { [key]: url, [key + 'Pos']: [x, y, z] }); closeSheet(); toast('Salvo'); } }, 'Salvar'),
+    h('button.btn.alt', { onclick: closeSheet }, 'Cancelar'));
+}
+function renderProfile() {
+  const me = S.me, old = $('.profile')?.scrollTop;
+  const btn = (label, fn) => h('button.btn.alt', { onclick: fn }, label);
+  const image = (key, label) => h('div.line', null, btn(`Trocar ${label}`, () => changeImage(key)),
+    me[key] && btn('Ajustar corte', () => adjust(key, me[key], me[key + 'Pos'])),
+    me[key] && btn('Remover', () => confirmSheet(`Remover ${label}?`, () => api('profile', { [key]: '' }))));
+  $('#app').replaceChildren(h('div.profile.col', null, bannerEl(me),
+    h('div.line', null, avatar(me, true, 88), h('div.grow', null, h('h2.cut', null, me.display), h('div.mu', null, '@' + me.name))),
+    me.status && h('p', null, me.status), me.bio && h('p.mu', null, me.bio),
+    image('avatar', 'foto'), image('banner', 'banner'),
+    h('p.mu', null, 'GIF animado funciona na foto e no banner.'),
+    h('button.btn', { onclick: meSheet }, '✏️ Editar perfil e conta')), nav());
+  if (old) $('.profile').scrollTop = old;
+}
+
 function renderHome() {
   $('#app').dataset.ch = '';
+  if (view.tab === 'me') return renderProfile();
   const g = server(), oldScroll = $('.list')?.scrollTop;
   const rail = h('nav.rail', null,
     h('button', { class: !g ? 'on' : '', title: 'Mensagens', onclick: () => { view.server = null; render(); } }, '💬'),
@@ -160,7 +233,7 @@ function renderHome() {
       !dms.length && h('p.mu', { style: 'padding:10px' }, 'Adicione um amigo para começar a conversar.')];
   }
   $('#app').replaceChildren(h('div.home', null, rail, h('section.side', null, head, h('div.list', null, body),
-    h('button.row', { onclick: meSheet }, avatar(S.me, false), h('div.grow', null, h('div.cut', null, S.me.display), h('div.mu.cut', null, '@' + S.me.name)), '⚙️'))));
+    h('button.row', { onclick: () => { view.tab = 'me'; render(); } }, avatar(S.me, false), h('div.grow', null, h('div.cut', null, S.me.display), h('div.mu.cut', null, '@' + S.me.name)), '⚙️'))), nav());
   if (oldScroll) $('.list').scrollTop = oldScroll;
 }
 
@@ -345,7 +418,7 @@ function profileSheet(id, g = server()) {
   const u = user(id), me = id === S.me.id;
   const friend = op => api('friend', { user: id, op });
   const mod = op => api('member', { server: g.id, user: id, op });
-  sheet(h('div.banner', { style: u.banner ? `background-image:url("${u.banner}")` : `background:${u.color}` }),
+  sheet(bannerEl(u),
     h('div.line', null, avatar(u, true, 72), h('div', null, h('h2', null, u.display), h('div.mu', null, '@' + u.name))),
     u.status && h('p', null, u.status), u.bio && h('p.mu', null, u.bio),
     !me && [item('💬 Mensagem', async () => { const r = await api('dm', { users: [id] }); openById(r.channel); }),
@@ -376,9 +449,7 @@ function meSheet() {
   const display = h('input', { value: me.display, maxLength: 32 }), status = h('input', { value: me.status, placeholder: 'Status', maxLength: 128 });
   const bio = h('textarea', { value: me.bio, placeholder: 'Sobre mim', maxLength: 500 }), color = h('input', { type: 'color', value: me.color, style: 'height:46px' });
   const presence = h('select', null, [['online', 'Disponível'], ['idle', 'Ausente'], ['dnd', 'Não perturbe'], ['invisible', 'Invisível']].map(([v, l]) => h('option', { value: v, selected: me.presence === v }, l)));
-  const image = async key => { const [f] = await pick('image/*'); await api('profile', { [key]: await upload(f) }); toast('Imagem atualizada'); };
   sheet(h('h2', null, 'Meu perfil'), h('p.mu', null, 'Avatar animado, banner, cor, emojis em qualquer lugar e arquivos grandes: tudo liberado.'),
-    h('div.line', null, h('button.btn.alt', { onclick: () => image('avatar') }, 'Trocar avatar'), h('button.btn.alt', { onclick: () => image('banner') }, 'Trocar banner')),
     display, status, bio, presence, color,
     h('button.btn', { onclick: async () => { await api('profile', { display: display.value, status: status.value, bio: bio.value, color: color.value, presence: presence.value }); closeSheet(); } }, 'Salvar'),
     item('🔔 Ativar notificações', () => self.Notification ? Notification.requestPermission() : toast('Instale o app na tela inicial primeiro')),
