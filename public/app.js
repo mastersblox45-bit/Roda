@@ -96,7 +96,7 @@ const framing = ([x, y, z] = [50, 50, 1]) => `object-position:${x}% ${y}%;transf
 const picture = (url, pos) => h('img', { src: url, alt: '', draggable: false, style: framing(pos) });
 const bannerEl = u => h('div.banner', { style: `background:${u.color}` }, u.banner ? picture(u.banner, u.bannerPos) : null);
 function avatar(u, dot, size = 40) {
-  return h('div.av', { style: `background:${u.color};width:${size}px;height:${size}px` }, u.avatar ? h('span.clip', null, picture(u.avatar, u.avatarPos)) : (u.display[0] || '?').toUpperCase(), dot && h('span.dot', { class: u.presence }));
+  return h('div.av', { style: `--avatar-color:${u.color};background:${u.color};width:${size}px;height:${size}px` }, u.avatar ? h('span.clip', null, picture(u.avatar, u.avatarPos)) : (u.display[0] || '?').toUpperCase(), dot && h('span.dot', { class: u.presence }));
 }
 
 /* ---------- folhas (menus) ---------- */
@@ -257,11 +257,12 @@ function renderChat() {
   $('#app').dataset.ch = view.channel;
   $('#app').replaceChildren(h('header#head'), h('div.msgs#msgs'), h('div.bar#typing'), h('div#context'),
     h('div.composer', null,
-      h('button.icon', { title: 'Anexar', onclick: attach }, '📎'),
-      h('button.icon#mic', { title: 'Áudio', onclick: record }, '🎙️'),
+      h('button.icon', { title: 'Anexar arquivo', onclick: attach }, '📎'),
+      h('button.icon.gif-open', { title: 'Enviar GIF', onclick: sendGif }, 'GIF'),
+      h('button.icon#mic', { title: 'Gravar áudio', onclick: record }, '🎙️'),
       h('div.grow', null, input),
       h('button.icon', { title: 'Emoji', onclick: () => emojiSheet(e => { input.value += e; input.oninput(); }) }, '😊'),
-      h('button.icon.btn', { title: 'Enviar', onpointerdown: e => e.preventDefault(), onclick: submit }, '➤')));
+      h('button.icon.send-button', { title: 'Enviar', 'aria-label': 'Enviar mensagem', onpointerdown: e => e.preventDefault(), onclick: submit }, '➤')));
   updateHeader(); paint(true); context();
 }
 function context() {
@@ -333,7 +334,15 @@ function emoji(e, g) {
 function attachment(f) {
   if (/^image\/(png|jpe?g|gif|webp)$/.test(f.type)) return h('img.att', { src: f.url, alt: f.name, onclick: () => window.open(f.url) });
   if (f.type.startsWith('video/')) return h('video', { src: f.url, controls: true, playsInline: true, preload: 'metadata' });
-  if (f.type.startsWith('audio/')) return h('audio', { src: f.url, controls: true, preload: 'metadata' });
+  if (f.type.startsWith('audio/')) {
+    const audio = h('audio', { src: f.url, preload: 'metadata' });
+    const play = h('button.audio-play', { 'aria-label': 'Reproduzir áudio', onclick: () => audio.paused ? audio.play() : audio.pause() }, '▶');
+    const time = h('span.audio-time', null, '0:00');
+    const bars = h('div.waveform', null, Array.from({length:32}, (_,i) => h('i', {style:`--h:${18 + ((i*17)%29)}px`})));
+    audio.ontimeupdate = () => { time.textContent = `${Math.floor(audio.currentTime/60)}:${String(Math.floor(audio.currentTime%60)).padStart(2,'0')}`; };
+    audio.onplay = () => { play.textContent = 'Ⅱ'; play.classList.add('playing'); }; audio.onpause = () => { play.textContent = '▶'; play.classList.remove('playing'); };
+    return h('div.audio-card', null, play, h('div.audio-main', null, bars, h('div.audio-meta', null, time, h('span', null, 'Mensagem de voz'))), h('button.audio-more', {title:'Opções de áudio', onclick:()=>audio.controls=!audio.controls}, '⋮'), audio);
+  }
   return h('div', null, h('a', { href: f.url, download: f.name }, `📄 ${f.name} (${(f.size / 1048576).toFixed(1)} MB)`));
 }
 function msgEl(m) {
@@ -444,6 +453,25 @@ function groupSheet() {
   sheet(h('h2', null, 'Nova conversa ou grupo'), boxes.map(([id, box]) => h('label.row', null, box, avatar(user(id)), user(id).display)),
     h('button.btn', { onclick: async () => { const r = await api('dm', { users: boxes.filter(b => b[1].checked).map(b => b[0]) }); closeSheet(); openById(r.channel); } }, 'Abrir'));
 }
+// o Tenor foi desligado em 2026: o botão GIF envia um GIF guardado no aparelho
+async function sendGif() {
+  const channel = view.channel;
+  const [f] = await pick('image/gif'); if (!f) return;
+  if (f.type !== 'image/gif') return toast('Escolha um arquivo GIF');
+  toast('Enviando GIF…');
+  await api('send', { channel, files: [await upload(f)] });
+}
+function personalizationSheet() {
+  const colors=['#7c6cff','#3977ff','#16b6c5','#19bd79','#ff824d','#ec4899'];
+  const chosen=store.get('roda-accent') || '#7c6cff';
+  const swatches=h('div.swatches',null,...colors.map(color=>h('button.swatch',{style:`background:${color}`,title:color,'aria-label':`Cor ${color}`,class:color===chosen?'selected':'',onclick:()=>{store.set('roda-accent',color);document.documentElement.style.setProperty('--ac',color);document.documentElement.style.setProperty('--ac-2',color);closeSheet();toast('Cor do Roda atualizada');}})));
+  const theme=store.get('roda-theme') || 'dark';
+  const themes=h('div.tabs',null,...[['dark','Escuro'],['light','Claro']].map(([v,l])=>h('button',{class:theme===v?'on':'',onclick:()=>{store.set('roda-theme',v);document.documentElement.dataset.theme=v;closeSheet();toast('Tema atualizado');}},l)));
+  sheet(h('h2',null,'Personalizar Roda'),h('p.mu',null,'Escolha a identidade visual do seu aplicativo.'),h('b',null,'Cor principal'),swatches,h('b',null,'Aparência'),themes,h('button.btn.alt',{onclick:()=>{store.set('roda-accent',null);store.set('roda-theme',null);document.documentElement.style.removeProperty('--ac');document.documentElement.style.removeProperty('--ac-2');delete document.documentElement.dataset.theme;closeSheet();toast('Personalização restaurada');}},'Restaurar padrão'),h('button.btn.alt',{onclick:closeSheet},'Fechar'));
+}
+function applyPersonalization(){const c=store.get('roda-accent');if(c){document.documentElement.style.setProperty('--ac',c);document.documentElement.style.setProperty('--ac-2',c);}const t=store.get('roda-theme');if(t)document.documentElement.dataset.theme=t;}
+applyPersonalization();
+
 function meSheet() {
   const me = S.me;
   const display = h('input', { value: me.display, maxLength: 32 }), status = h('input', { value: me.status, placeholder: 'Status', maxLength: 128 });
@@ -452,6 +480,7 @@ function meSheet() {
   sheet(h('h2', null, 'Meu perfil'), h('p.mu', null, 'Avatar animado, banner, cor, emojis em qualquer lugar e arquivos grandes: tudo liberado.'),
     display, status, bio, presence, color,
     h('button.btn', { onclick: async () => { await api('profile', { display: display.value, status: status.value, bio: bio.value, color: color.value, presence: presence.value }); closeSheet(); } }, 'Salvar'),
+    item('🎨 Personalizar aparência do Roda', personalizationSheet),
     item('🔔 Ativar notificações', () => self.Notification ? Notification.requestPermission() : toast('Instale o app na tela inicial primeiro')),
     item('🔑 Trocar senha', () => form('Trocar senha', [{ p: 'Senha atual', t: 'password' }, { p: 'Nova senha', t: 'password' }], 'Trocar', (old, password) => api('password', { old, password }))),
     item('🚪 Sair da conta', logout));
